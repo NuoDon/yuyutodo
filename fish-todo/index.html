@@ -60,7 +60,7 @@ body::before{
 /* ---------- tabbar ---------- */
 .tabbar{
   position:fixed;left:0;right:0;bottom:0;z-index:20;
-  display:grid;grid-template-columns:repeat(4,1fr);
+  display:grid;grid-template-columns:repeat(5,1fr);
   height:calc(62px + env(safe-area-inset-bottom));
   padding-bottom:env(safe-area-inset-bottom);
   background:var(--tabbar-bg);
@@ -108,6 +108,32 @@ body::before{
 /* ---------- section ---------- */
 .sec-title{font-size:12px;font-weight:600;color:var(--sub);letter-spacing:.5px;margin:18px 4px 9px;display:flex;align-items:center;gap:8px}
 .sec-title::after{content:'';flex:1;height:1px;background:var(--line)}
+
+/* ---------- 清单本 ---------- */
+.tree{margin-top:4px}
+.li{display:flex;align-items:center;gap:7px;padding:8px 0}
+.li .tw{
+  width:22px;height:22px;flex:none;border:0;background:none;color:var(--faint);
+  font-size:12px;cursor:pointer;font-family:inherit;padding:0;line-height:1;
+  display:grid;place-items:center;
+}
+.li .tw.le{pointer-events:none;opacity:.25}
+.li .cb{
+  width:20px;height:20px;flex:none;border-radius:6px;border:1.7px solid var(--faint);
+  background:none;cursor:pointer;padding:0;transition:.16s;position:relative;
+}
+.li .cb.on{background:var(--ok);border-color:var(--ok)}
+.li .cb.on::after{
+  content:'✓';position:absolute;inset:0;display:grid;place-items:center;
+  color:#04150e;font-size:12px;font-weight:700;
+}
+.li .tx{flex:1;font-size:14px;line-height:1.4;word-break:break-word;cursor:pointer}
+.li .tx.on{color:var(--faint);text-decoration:line-through}
+.li .pl,.li .dl{
+  width:26px;height:26px;flex:none;border:0;background:none;color:var(--faint);
+  font-size:15px;cursor:pointer;font-family:inherit;padding:0;line-height:1;
+}
+.li .dl:active{color:var(--danger)}
 
 /* ---------- card ---------- */
 .card{
@@ -368,6 +394,10 @@ input[type="date"].inp,input[type="time"].inp{min-height:44px}
       <svg viewBox="0 0 24 24"><path d="M4 6.6h9M4 12h9M4 17.4h6"/><circle cx="18.3" cy="6.6" r="1.25" fill="currentColor" stroke="none"/><circle cx="18.3" cy="12" r="1.25" fill="currentColor" stroke="none"/></svg>
       <span>任务</span>
     </button>
+    <button class="tab" data-act="tab" data-tab="lists">
+      <svg viewBox="0 0 24 24"><rect x="3.6" y="4.8" width="4.2" height="4.2" rx="1.2"/><path d="M11 6.9h9.4"/><rect x="3.6" y="10" width="4.2" height="4.2" rx="1.2"/><path d="M11 12.1h9.4"/><rect x="3.6" y="15.2" width="4.2" height="4.2" rx="1.2"/><path d="M11 17.3h9.4"/></svg>
+      <span>清单</span>
+    </button>
     <button class="tab" data-act="tab" data-tab="settings">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.15"/><path d="M12 3.7v2.1M12 18.2v2.1M3.7 12h2.1M18.2 12h2.1M6.3 6.3l1.5 1.5M16.2 16.2l1.5 1.5M17.7 6.3l-1.5 1.5M7.8 16.2l-1.5 1.5"/></svg>
       <span>设置</span>
@@ -431,7 +461,8 @@ var UI = {
   calY: 0,
   calM: 0,
   selDate: null,
-  scroll: { today: 0, calendar: 0, tasks: 0, settings: 0 },
+  listId: null,
+  scroll: { today: 0, calendar: 0, tasks: 0, lists: 0, settings: 0 },
   editing: null,
   draft: null,
   tickHandle: null
@@ -439,9 +470,22 @@ var UI = {
 
 function blankDB() {
   return {
-    v: 1, tasks: [], instances: {}, reminded: {},
+    v: 1, tasks: [], instances: {}, reminded: {}, checklists: [],
     settings: { theme: 'auto', notify: true, sound: true, browserNotify: false }
   };
+}
+
+function normalizeItems(items) {
+  if (!Array.isArray(items)) return;
+  for (var i = items.length - 1; i >= 0; i--) {
+    var it = items[i];
+    if (!it || typeof it !== 'object') { items.splice(i, 1); continue; }
+    if (!it.id) it.id = uid();
+    if (typeof it.text !== 'string') it.text = String(it.text == null ? '' : it.text);
+    if (typeof it.done !== 'boolean') it.done = !!it.done;
+    if (!Array.isArray(it.children)) it.children = [];
+    normalizeItems(it.children);
+  }
 }
 
 function loadDB() {
@@ -456,6 +500,17 @@ function loadDB() {
   if (!Array.isArray(d.tasks)) d.tasks = [];
   if (!d.instances || typeof d.instances !== 'object') d.instances = {};
   if (!d.reminded || typeof d.reminded !== 'object') d.reminded = {};
+
+  if (!Array.isArray(d.checklists)) d.checklists = [];
+  for (var li = d.checklists.length - 1; li >= 0; li--) {
+    var lc = d.checklists[li];
+    if (!lc || typeof lc !== 'object') { d.checklists.splice(li, 1); continue; }
+    if (!lc.id) lc.id = uid();
+    if (typeof lc.title !== 'string' || !lc.title) lc.title = '未命名清单';
+    if (!Array.isArray(lc.items)) lc.items = [];
+    normalizeItems(lc.items);
+  }
+
   var s = d.settings && typeof d.settings === 'object' ? d.settings : {};
   d.settings = {
     theme: ['auto', 'light', 'dark'].indexOf(s.theme) >= 0 ? s.theme : 'auto',
@@ -477,6 +532,7 @@ function loadDB() {
     if (!Array.isArray(t.monthDays)) t.monthDays = [];
     if (!t.kind) t.kind = 'recurring';
     if (!t.repeat) t.repeat = 'daily';
+    if (!t.qpick) t.qpick = 1;
     if (!t.time) t.time = '09:00';
     if (typeof t.duration !== 'number') t.duration = 30;
     if (typeof t.remindBefore !== 'number') t.remindBefore = 10;
@@ -557,6 +613,17 @@ function occursOn(task, dateStr) {
       return x === 'last' ? dom === last : Number(x) === dom;
     });
   }
+  if (task.repeat === 'quarterly') {
+    // 日历季度：Q1=1~3月，Q2=4~6月，Q3=7~9月，Q4=10~12月
+    var qpick = Math.max(1, Math.min(3, Number(task.qpick) || 1));
+    var targetMonth = Math.floor(d.getMonth() / 3) * 3 + (qpick - 1);
+    if (d.getMonth() !== targetMonth) return false;
+    var qdom = d.getDate();
+    var qlast = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+    return (task.monthDays || []).some(function (x) {
+      return x === 'last' ? qdom === qlast : Number(x) === qdom;
+    });
+  }
   return false;
 }
 
@@ -600,6 +667,13 @@ function ruleText(t) {
       if (a === 'last') return 1; if (b === 'last') return -1; return a - b;
     }).map(function (x) { return x === 'last' ? '月末' : x + '日'; });
     return '每月 ' + (ds.length ? ds.join('、') : '未选') + ' ' + time;
+  }
+  if (t.repeat === 'quarterly') {
+    var qn = Math.max(1, Math.min(3, Number(t.qpick) || 1));
+    var qs = (t.monthDays || []).slice().sort(function (a, b) {
+      if (a === 'last') return 1; if (b === 'last') return -1; return a - b;
+    }).map(function (x) { return x === 'last' ? '季末' : x + '日'; });
+    return '每季度第 ' + qn + ' 个月 ' + (qs.length ? qs.join('、') : '未选') + ' ' + time;
   }
   return time;
 }
@@ -739,6 +813,7 @@ function render(noScrollReset) {
     if (UI.tab === 'today') html = viewToday();
     else if (UI.tab === 'calendar') html = viewCalendar();
     else if (UI.tab === 'tasks') html = viewTasks();
+    else if (UI.tab === 'lists') html = UI.listId ? viewListDetail() : viewLists();
     else html = viewSettings();
   } catch (err) {
     html = '<div class="empty"><div class="ico">😵</div><h3>这个页面出错了</h3>'
@@ -762,7 +837,7 @@ function syncTabs() {
 function syncFab() {
   var fab = $('#fab');
   if (!fab) return;
-  var show = UI.tab !== 'settings';
+  var show = UI.tab !== 'settings' && UI.tab !== 'lists';
   fab.classList.toggle('hide', !show);
 }
 
@@ -994,7 +1069,7 @@ function viewTasks() {
       + '<p>点右下角 <b>＋</b> 建第一条吧</p></div>';
   }
 
-  if (rec.length) html += '<div class="sec-title">每天 / 每周 / 每月</div>' + rec.map(function (t) { return rowHTML(t, false); }).join('');
+  if (rec.length) html += '<div class="sec-title">每天 / 每周 / 每月 / 每季度</div>' + rec.map(function (t) { return rowHTML(t, false); }).join('');
   if (once.length) html += '<div class="sec-title">临时任务</div>' + once.map(function (t) { return rowHTML(t, false); }).join('');
   if (past.length) html += '<div class="sec-title">已结束</div>' + past.map(function (t) { return rowHTML(t, true); }).join('');
 
@@ -1095,6 +1170,147 @@ function viewSettings() {
 }
 
 /* =========================================================
+   4.5 清单本（独立功能，不参与提醒）
+   ========================================================= */
+function findList(id) {
+  for (var i = 0; i < DB.checklists.length; i++) {
+    if (DB.checklists[i].id === id) return DB.checklists[i];
+  }
+  return null;
+}
+
+function findItem(items, id, parent) {
+  var arr = items || [];
+  for (var i = 0; i < arr.length; i++) {
+    var it = arr[i];
+    if (it.id === id) return { item: it, parent: parent };
+    var r = findItem(it.children || [], id, it);
+    if (r) return r;
+  }
+  return null;
+}
+
+function countTree(items) {
+  var total = 0, done = 0;
+  (items || []).forEach(function (it) {
+    total++;
+    if (it.done) done++;
+    var c = countTree(it.children || []);
+    total += c.total;
+    done += c.done;
+  });
+  return { total: total, done: done };
+}
+
+function setDone(item, done) {
+  item.done = done;
+  (item.children || []).forEach(function (c) { setDone(c, done); });
+}
+
+function syncUp(items) {
+  (items || []).forEach(function (it) {
+    var kids = it.children || [];
+    if (kids.length) {
+      syncUp(kids);
+      it.done = kids.every(function (c) { return c.done; });
+    }
+  });
+}
+
+function resetTree(items) {
+  (items || []).forEach(function (it) {
+    it.done = false;
+    resetTree(it.children || []);
+  });
+}
+
+function treeHTML(items, depth) {
+  return (items || []).map(function (it) {
+    var kids = it.children || [];
+    var hasKids = kids.length > 0;
+    var h = '<div class="li" style="padding-left:' + (depth * 15) + 'px">'
+      + '<button class="tw' + (hasKids ? '' : ' le') + '" data-act="foldItem"'
+      + ' data-id="' + esc(it.id) + '">' + (hasKids ? (it.collapsed ? '▸' : '▾') : '·') + '</button>'
+      + '<button class="cb' + (it.done ? ' on' : '') + '" data-act="toggleItem"'
+      + ' data-id="' + esc(it.id) + '" aria-label="勾选"></button>'
+      + '<span class="tx' + (it.done ? ' on' : '') + '" data-act="editItem"'
+      + ' data-id="' + esc(it.id) + '">' + esc(it.text) + '</span>'
+      + '<button class="pl" data-act="addChild" data-id="' + esc(it.id) + '" aria-label="加子项">＋</button>'
+      + '<button class="dl" data-act="delItem" data-id="' + esc(it.id) + '" aria-label="删除">×</button>'
+      + '</div>';
+    if (hasKids && !it.collapsed) h += treeHTML(kids, depth + 1);
+    return h;
+  }).join('');
+}
+
+function viewLists() {
+  var lists = DB.checklists;
+  var html = '<div class="page-head"><div>'
+    + '<h1 class="page-title">清单本</h1>'
+    + '<div class="page-sub">' + lists.length + ' 个清单 · 随手记的，不会提醒</div>'
+    + '</div></div>';
+
+  html += '<button class="btn btn-ghost btn-block" style="margin-bottom:14px" data-act="listNew">＋ 新建清单</button>';
+
+  if (!lists.length) {
+    return html + '<div class="empty"><div class="ico">📋</div>'
+      + '<h3>还没有清单</h3>'
+      + '<p>点上面的按钮建一个<br>里面可以一层一层往下列<br>比如：季度检查 → 消防 → 灭火器压力</p>'
+      + '</div>';
+  }
+
+  lists.forEach(function (l) {
+    var c = countTree(l.items);
+    var pct = c.total ? Math.round(c.done / c.total * 100) : 0;
+    html += '<div class="card" data-act="openList" data-id="' + esc(l.id) + '">'
+      + '<div style="display:flex;align-items:center;gap:10px;margin-bottom:2px">'
+      + '<h3 class="ac-title" style="flex:1;margin:0">' + esc(l.title) + '</h3>'
+      + '<span style="font-size:12.5px;color:var(--sub);font-variant-numeric:tabular-nums">' + pct + '%</span>'
+      + '</div>'
+      + '<div class="bar' + (pct >= 100 && c.total ? ' full' : '') + '"><i style="width:' + pct + '%"></i></div>'
+      + '<div class="ac-foot"><span>' + c.done + '/' + c.total + ' 项</span><span class="sp"></span>'
+      + '<span>' + (c.total ? (pct >= 100 ? '全部勾完' : '点开看') : '空清单') + '</span></div>'
+      + '</div>';
+  });
+
+  return html;
+}
+
+function viewListDetail() {
+  var list = findList(UI.listId);
+  if (!list) return viewLists();
+
+  var c = countTree(list.items);
+  var pct = c.total ? Math.round(c.done / c.total * 100) : 0;
+
+  var html = '<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">'
+    + '<button class="btn btn-ghost" style="padding:8px 13px;font-size:15px" data-act="backList">←</button>'
+    + '<h1 class="page-title" style="flex:1;font-size:20px;margin:0">' + esc(list.title) + '</h1>'
+    + '</div>';
+
+  html += '<div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">'
+    + '<div class="bar" style="flex:1;margin:0"><i style="width:' + pct + '%"></i></div>'
+    + '<span style="font-size:12px;color:var(--sub);font-variant-numeric:tabular-nums">' + c.done + '/' + c.total + '</span>'
+    + '</div>';
+
+  html += '<div class="tree">' + treeHTML(list.items, 0) + '</div>';
+
+  if (!list.items.length) {
+    html += '<div class="empty" style="padding:26px 10px"><p>空空的，加第一项吧</p></div>';
+  }
+
+  html += '<button class="dashed" style="margin-top:14px" data-act="addRootItem">＋ 添加检查项</button>';
+
+  html += '<div style="display:flex;gap:9px;margin-top:20px">'
+    + '<button class="btn btn-ghost" style="flex:1;padding:11px;font-size:13px" data-act="renameList">改标题</button>'
+    + '<button class="btn btn-ghost" style="flex:1;padding:11px;font-size:13px" data-act="resetList">全部取消勾</button>'
+    + '<button class="btn btn-danger" style="flex:none;padding:11px 14px;font-size:13px" data-act="delList">删除</button>'
+    + '</div>';
+
+  return html;
+}
+
+/* =========================================================
    5. 编辑弹窗
    ========================================================= */
 function fld(label, inner, req) {
@@ -1114,6 +1330,18 @@ function stepRowsHTML() {
       + '<button class="del" data-act="delStep" data-stepid="' + esc(s.id) + '" aria-label="删除这步">×</button>'
       + '</div>';
   }).join('');
+}
+
+function monthDayGridHTML(f, label, hint) {
+  var md = (f.monthDays || []).map(function (x) { return x === 'last' ? 'last' : Number(x); });
+  var h = '<div class="field"><label class="label">' + label + '</label><div class="md-grid">';
+  for (var d = 1; d <= 31; d++) {
+    h += '<button class="' + (md.indexOf(d) >= 0 ? 'on' : '') + '"'
+      + ' data-act="pickMonthDay" data-v="' + d + '">' + d + '</button>';
+  }
+  h += '<button class="' + (md.indexOf('last') >= 0 ? 'on' : '') + '"'
+    + ' data-act="pickMonthDay" data-v="last">末</button>';
+  return h + '</div><div class="hint">' + hint + '</div></div>';
 }
 
 function repeatBoxHTML() {
@@ -1138,15 +1366,18 @@ function repeatBoxHTML() {
   }
 
   if (kind === 'monthly') {
-    var md = (f.monthDays || []).map(function (x) { return x === 'last' ? 'last' : Number(x); });
-    var h = '<div class="field"><label class="label">每月哪几天</label><div class="md-grid">';
-    for (var d = 1; d <= 31; d++) {
-      h += '<button class="' + (md.indexOf(d) >= 0 ? 'on' : '') + '"'
-        + ' data-act="pickMonthDay" data-v="' + d + '">' + d + '</button>';
+    return monthDayGridHTML(f, '每月哪几天', '「末」= 每个月最后一天（29/30/31 号自动对上）');
+  }
+
+  if (kind === 'quarterly') {
+    var qv = Math.max(1, Math.min(3, Number(f.qpick) || 1));
+    var qh = '<div class="field"><label class="label">季度里的第几个月</label><div class="chips">';
+    for (var qi = 1; qi <= 3; qi++) {
+      qh += '<button class="chip-t' + (qv === qi ? ' on' : '') + '"'
+        + ' data-act="pickQMonth" data-v="' + qi + '">第 ' + qi + ' 个月</button>';
     }
-    h += '<button class="' + (md.indexOf('last') >= 0 ? 'on' : '') + '"'
-      + ' data-act="pickMonthDay" data-v="last">末</button>';
-    return h + '</div><div class="hint">「末」= 每个月最后一天（29/30/31 号自动对上）</div></div>';
+    qh += '</div></div>';
+    return qh + monthDayGridHTML(f, '每季度哪几天', '「末」= 那个月最后一天');
   }
 
   return '<div class="field"><label class="label">哪天做</label>'
@@ -1173,7 +1404,7 @@ function renderSheet() {
   html += fld('备注（选填）',
     '<textarea class="inp" data-f="note" placeholder="补充点细节" rows="2">' + esc(f.note || '') + '</textarea>');
 
-  var segItems = [['daily', '每天'], ['weekly', '每周'], ['monthly', '每月'], ['once', '一次性']];
+  var segItems = [['daily', '每天'], ['weekly', '每周'], ['monthly', '每月'], ['quarterly', '每季度'], ['once', '一次性']];
   html += '<div class="field"><label class="label">什么时候</label><div class="seg">'
     + segItems.map(function (it) {
       return '<button data-act="pickKind" data-v="' + it[0] + '"'
@@ -1235,7 +1466,7 @@ function openEditor(id) {
     UI.editing = null;
     UI.draft = {
       id: uid(), title: '', note: '',
-      kind: 'recurring', repeat: 'daily', every: 1,
+      kind: 'recurring', repeat: 'daily', every: 1, qpick: 1,
       weekdays: [now.getDay()], monthDays: [],
       startDate: todayStr(), endDate: null, date: todayStr(),
       time: pad2(hh) + ':' + pad2(mm),
@@ -1289,6 +1520,7 @@ function saveTask() {
     kind: kind,
     repeat: f.repeat || 'daily',
     every: clamp(Number(f.every) || 1, 1, 365),
+    qpick: clamp(Number(f.qpick) || 1, 1, 3),
     weekdays: (f.weekdays || []).map(Number).filter(function (x) { return x >= 0 && x < 7; }),
     monthDays: (f.monthDays || []).map(function (x) { return x === 'last' ? 'last' : Number(x); })
       .filter(function (x) { return x === 'last' || (x >= 1 && x <= 31); }),
@@ -1308,6 +1540,7 @@ function saveTask() {
   if (kind === 'recurring') {
     if (t.repeat === 'weekly' && !t.weekdays.length) { toast('选一下每周哪几天'); return; }
     if (t.repeat === 'monthly' && !t.monthDays.length) { toast('选一下每月哪几天'); return; }
+    if (t.repeat === 'quarterly' && !t.monthDays.length) { toast('选一下每季度哪几天'); return; }
     if (t.repeat === 'daily' && !/^\d{4}-\d{2}-\d{2}$/.test(t.startDate)) t.startDate = todayStr();
   } else {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(t.date)) { toast('选一下是哪天'); return; }
@@ -1683,6 +1916,141 @@ function onClick(e) {
       toast('清空了');
       break;
 
+    /* --- 清单本 --- */
+    case 'listNew': {
+      var ln = window.prompt('新建清单，起个名字：', '新清单');
+      if (ln && ln.trim()) {
+        DB.checklists.push({ id: uid(), title: ln.trim(), createdAt: Date.now(), items: [] });
+        save();
+        render(true);
+      }
+      break;
+    }
+
+    case 'openList':
+      UI.listId = id;
+      render();
+      break;
+
+    case 'backList':
+      UI.listId = null;
+      render();
+      break;
+
+    case 'toggleItem': {
+      var lt = findList(UI.listId);
+      if (!lt) break;
+      var fi = findItem(lt.items, id);
+      if (!fi) break;
+      setDone(fi.item, !fi.item.done);
+      syncUp(lt.items);
+      save();
+      render(true);
+      break;
+    }
+
+    case 'foldItem': {
+      var lf = findList(UI.listId);
+      if (!lf) break;
+      var ff = findItem(lf.items, id);
+      if (!ff) break;
+      ff.item.collapsed = !ff.item.collapsed;
+      save();
+      render(true);
+      break;
+    }
+
+    case 'addChild': {
+      var la = findList(UI.listId);
+      if (!la) break;
+      var fa = findItem(la.items, id);
+      if (!fa) break;
+      var ta = window.prompt('往「' + fa.item.text + '」下面加什么：', '');
+      if (ta && ta.trim()) {
+        fa.item.children = fa.item.children || [];
+        fa.item.children.push({ id: uid(), text: ta.trim(), done: false, children: [] });
+        fa.item.collapsed = false;
+        save();
+        render(true);
+      }
+      break;
+    }
+
+    case 'addRootItem': {
+      var lr = findList(UI.listId);
+      if (!lr) break;
+      var tr = window.prompt('加一个检查项：', '');
+      if (tr && tr.trim()) {
+        lr.items.push({ id: uid(), text: tr.trim(), done: false, children: [] });
+        save();
+        render(true);
+      }
+      break;
+    }
+
+    case 'editItem': {
+      var le = findList(UI.listId);
+      if (!le) break;
+      var fe = findItem(le.items, id);
+      if (!fe) break;
+      var te = window.prompt('改一下：', fe.item.text);
+      if (te !== null && te.trim()) {
+        fe.item.text = te.trim();
+        save();
+        render(true);
+      }
+      break;
+    }
+
+    case 'delItem': {
+      var ld = findList(UI.listId);
+      if (!ld) break;
+      var fd = findItem(ld.items, id);
+      if (!fd) break;
+      var sub = (fd.item.children || []).length;
+      if (sub && !confirm('这一项下面还有 ' + countTree(fd.item.children).total + ' 项，一起删掉？')) break;
+      var holder = fd.parent ? fd.parent.children : ld.items;
+      var di = holder.indexOf(fd.item);
+      if (di >= 0) holder.splice(di, 1);
+      syncUp(ld.items);
+      save();
+      render(true);
+      break;
+    }
+
+    case 'resetList': {
+      var lres = findList(UI.listId);
+      if (!lres) break;
+      if (!confirm('把这个清单的勾全部取消？')) break;
+      resetTree(lres.items);
+      save();
+      render(true);
+      break;
+    }
+
+    case 'renameList': {
+      var lrn = findList(UI.listId);
+      if (!lrn) break;
+      var trn = window.prompt('清单名字：', lrn.title);
+      if (trn && trn.trim()) {
+        lrn.title = trn.trim();
+        save();
+        render(true);
+      }
+      break;
+    }
+
+    case 'delList': {
+      var ldel = findList(UI.listId);
+      if (!ldel) break;
+      if (!confirm('删掉「' + ldel.title + '」？')) break;
+      DB.checklists = DB.checklists.filter(function (x) { return x.id !== ldel.id; });
+      UI.listId = null;
+      save();
+      render();
+      break;
+    }
+
     /* --- 编辑弹窗内部 --- */
     case 'pickKind': {
       var v = el.getAttribute('data-v');
@@ -1707,6 +2075,13 @@ function onClick(e) {
       var wi = arr.indexOf(wv);
       if (wi >= 0) arr.splice(wi, 1); else arr.push(wv);
       UI.draft.weekdays = arr;
+      $('#repeatBox').innerHTML = repeatBoxHTML();
+      break;
+    }
+
+    case 'pickQMonth': {
+      if (!UI.draft) break;
+      UI.draft.qpick = Number(el.getAttribute('data-v')) || 1;
       $('#repeatBox').innerHTML = repeatBoxHTML();
       break;
     }
