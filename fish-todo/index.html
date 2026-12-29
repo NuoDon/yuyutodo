@@ -60,7 +60,7 @@ body::before{
 /* ---------- tabbar ---------- */
 .tabbar{
   position:fixed;left:0;right:0;bottom:0;z-index:20;
-  display:grid;grid-template-columns:repeat(5,1fr);
+  display:grid;grid-template-columns:repeat(6,1fr);
   height:calc(62px + env(safe-area-inset-bottom));
   padding-bottom:env(safe-area-inset-bottom);
   background:var(--tabbar-bg);
@@ -398,6 +398,10 @@ input[type="date"].inp,input[type="time"].inp{min-height:44px}
       <svg viewBox="0 0 24 24"><rect x="3.6" y="4.8" width="4.2" height="4.2" rx="1.2"/><path d="M11 6.9h9.4"/><rect x="3.6" y="10" width="4.2" height="4.2" rx="1.2"/><path d="M11 12.1h9.4"/><rect x="3.6" y="15.2" width="4.2" height="4.2" rx="1.2"/><path d="M11 17.3h9.4"/></svg>
       <span>清单</span>
     </button>
+    <button class="tab" data-act="tab" data-tab="issues">
+      <svg viewBox="0 0 24 24"><path d="M6 3.5h9l4 4v13H6z"/><path d="M15 3.5v4h4M9 12h7M9 15.5h7M9 19h4"/></svg>
+      <span>记录</span>
+    </button>
     <button class="tab" data-act="tab" data-tab="settings">
       <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.15"/><path d="M12 3.7v2.1M12 18.2v2.1M3.7 12h2.1M18.2 12h2.1M6.3 6.3l1.5 1.5M16.2 16.2l1.5 1.5M17.7 6.3l-1.5 1.5M7.8 16.2l-1.5 1.5"/></svg>
       <span>设置</span>
@@ -462,15 +466,17 @@ var UI = {
   calM: 0,
   selDate: null,
   listId: null,
-  scroll: { today: 0, calendar: 0, tasks: 0, lists: 0, settings: 0 },
+  scroll: { today: 0, calendar: 0, tasks: 0, lists: 0, issues: 0, settings: 0 },
   editing: null,
   draft: null,
+  issueDraft: null,
+  issueEditing: false,
   tickHandle: null
 };
 
 function blankDB() {
   return {
-    v: 1, tasks: [], instances: {}, reminded: {}, checklists: [],
+    v: 1, tasks: [], instances: {}, reminded: {}, checklists: [], issues: [],
     settings: { theme: 'auto', notify: true, sound: true, browserNotify: false }
   };
 }
@@ -509,6 +515,18 @@ function loadDB() {
     if (typeof lc.title !== 'string' || !lc.title) lc.title = '未命名清单';
     if (!Array.isArray(lc.items)) lc.items = [];
     normalizeItems(lc.items);
+  }
+
+  if (!Array.isArray(d.issues)) d.issues = [];
+  for (var ii = d.issues.length - 1; ii >= 0; ii--) {
+    var it2 = d.issues[ii];
+    if (!it2 || typeof it2 !== 'object') { d.issues.splice(ii, 1); continue; }
+    if (!it2.id) it2.id = uid();
+    if (typeof it2.date !== 'string') it2.date = '';
+    if (typeof it2.time !== 'string') it2.time = '';
+    if (typeof it2.title !== 'string') it2.title = '';
+    if (typeof it2.note !== 'string') it2.note = '';
+    if (typeof it2.createdAt !== 'number') it2.createdAt = 0;
   }
 
   var s = d.settings && typeof d.settings === 'object' ? d.settings : {};
@@ -814,6 +832,7 @@ function render(noScrollReset) {
     else if (UI.tab === 'calendar') html = viewCalendar();
     else if (UI.tab === 'tasks') html = viewTasks();
     else if (UI.tab === 'lists') html = UI.listId ? viewListDetail() : viewLists();
+    else if (UI.tab === 'issues') html = viewIssues();
     else html = viewSettings();
   } catch (err) {
     html = '<div class="empty"><div class="ico">😵</div><h3>这个页面出错了</h3>'
@@ -837,7 +856,7 @@ function syncTabs() {
 function syncFab() {
   var fab = $('#fab');
   if (!fab) return;
-  var show = UI.tab !== 'settings' && UI.tab !== 'lists';
+  var show = UI.tab !== 'settings' && UI.tab !== 'lists' && UI.tab !== 'issues';
   fab.classList.toggle('hide', !show);
 }
 
@@ -1157,6 +1176,14 @@ function viewSettings() {
     + '<div class="gt"><h4>清空全部数据</h4><p>任务和打卡记录都会删掉</p></div>'
     + '<span style="color:var(--faint);font-size:18px">›</span></div>';
 
+  if (window.AndroidBridge && window.AndroidBridge.checkUpdate) {
+    html += '<div class="sec-title">更新</div>'
+      + '<div class="set-item" data-act="checkUpdate" style="cursor:pointer">'
+      + '<div class="ic">🔄</div>'
+      + '<div class="gt"><h4>检查更新</h4><p>从 GitHub 拉最新页面，不用重装 App</p></div>'
+      + '<span style="color:var(--faint);font-size:18px">›</span></div>';
+  }
+
   html += '<div class="sec-title">关于</div>'
     + '<div class="card" style="box-shadow:none;font-size:12px;color:var(--sub);line-height:1.8">'
     + '鱼鱼清单 · 本地版<br>'
@@ -1308,6 +1335,142 @@ function viewListDetail() {
     + '</div>';
 
   return html;
+}
+
+/* =========================================================
+   4.6 检查问题记录
+   ========================================================= */
+function findIssue(id) {
+  for (var i = 0; i < DB.issues.length; i++) {
+    if (DB.issues[i].id === id) return DB.issues[i];
+  }
+  return null;
+}
+
+function viewIssues() {
+  var list = DB.issues.slice().sort(function (a, b) {
+    var ka = (a.date || '') + ' ' + (a.time || '');
+    var kb = (b.date || '') + ' ' + (b.time || '');
+    return kb.localeCompare(ka);
+  });
+
+  var html = '<div class="page-head"><div>'
+    + '<h1 class="page-title">问题记录</h1>'
+    + '<div class="page-sub">' + list.length + ' 条</div>'
+    + '</div></div>';
+
+  html += '<div style="display:flex;gap:9px;margin-bottom:14px">'
+    + '<button class="btn btn-primary" style="flex:1;padding:11px;font-size:13px" data-act="issueNew">＋ 记一条</button>'
+    + '<button class="btn btn-ghost" style="flex:1;padding:11px;font-size:13px" data-act="issueExport">导出 Excel</button>'
+    + '</div>';
+
+  if (!list.length) {
+    return html + '<div class="empty"><div class="ico">📝</div>'
+      + '<h3>还没记过问题</h3>'
+      + '<p>检查的时候发现什么，点上面的按钮记一条<br>日期、时间、事件都能自己填</p></div>';
+  }
+
+  list.forEach(function (it) {
+    html += '<div class="card" data-act="issueEdit" data-id="' + esc(it.id) + '">'
+      + '<div class="ac-top"><span class="ac-time">' + esc(it.date || '') + ' ' + esc(it.time || '') + '</span></div>'
+      + '<h3 class="ac-title">' + esc(it.title) + '</h3>'
+      + (it.note ? '<p class="ac-note">' + esc(it.note) + '</p>' : '')
+      + '</div>';
+  });
+
+  return html;
+}
+
+function openIssueEditor(id) {
+  var it = id ? findIssue(id) : null;
+  UI.issueEditing = !!it;
+  UI.issueDraft = it ? JSON.parse(JSON.stringify(it))
+    : { id: uid(), date: todayStr(), time: '', title: '', note: '', createdAt: Date.now() };
+  renderIssueSheet();
+  $('#sheetWrap').classList.add('show');
+}
+
+function renderIssueSheet() {
+  var f = UI.issueDraft;
+  $('#sheetHead').innerHTML = '<h2>' + (UI.issueEditing ? '编辑记录' : '记一条问题') + '</h2>'
+    + '<button data-act="closeSheet" aria-label="关闭" style="width:34px;height:34px;border-radius:50%;'
+    + 'border:1px solid var(--line);background:var(--card2);color:var(--sub);font-size:15px;cursor:pointer;'
+    + 'font-family:inherit;line-height:1">✕</button>';
+
+  var html = '';
+  html += fld('日期', '<input type="date" class="inp" data-f="date" value="' + esc(f.date || '') + '">');
+  html += fld('时间', '<input type="text" class="inp" data-f="time" placeholder="如 10:30，也可以写「上午」" value="' + esc(f.time || '') + '">');
+  html += fld('事件', '<input type="text" class="inp" data-f="title" id="issue-title" placeholder="发现了什么问题" value="' + esc(f.title || '') + '" autocomplete="off">', true);
+  html += fld('备注（选填）', '<textarea class="inp" data-f="note" rows="2" placeholder="补充点细节">' + esc(f.note || '') + '</textarea>');
+
+  html += '<div style="display:flex;gap:9px;margin-top:20px">'
+    + (UI.issueEditing ? '<button class="btn btn-danger" style="flex:none;padding:13px 20px" data-act="issueDelete">删除</button>' : '')
+    + '<button class="btn btn-primary" style="flex:1" data-act="issueSave">保存</button>'
+    + '</div>';
+
+  $('#sheetBody').innerHTML = html;
+}
+
+function saveIssue() {
+  syncFromDom();
+  var f = UI.issueDraft;
+  if (!f) return;
+  if (!String(f.title || '').trim()) {
+    toast('事件写一下呀');
+    var ti = $('#issue-title');
+    if (ti) ti.focus();
+    return;
+  }
+  var it = {
+    id: f.id,
+    date: f.date || todayStr(),
+    time: String(f.time || '').trim(),
+    title: String(f.title).trim(),
+    note: String(f.note || '').trim(),
+    createdAt: f.createdAt || Date.now()
+  };
+  var idx = -1;
+  for (var i = 0; i < DB.issues.length; i++) if (DB.issues[i].id === it.id) { idx = i; break; }
+  if (idx >= 0) DB.issues[idx] = it; else DB.issues.push(it);
+  saveNow();
+  closeSheet();
+  render(true);
+  toast(idx >= 0 ? '改好了' : '记上了');
+}
+
+function deleteIssue() {
+  if (!UI.issueDraft) return;
+  if (!confirm('删掉这条记录？')) return;
+  DB.issues = DB.issues.filter(function (x) { return x.id !== UI.issueDraft.id; });
+  saveNow();
+  closeSheet();
+  render();
+  toast('删掉了');
+}
+
+function exportIssues() {
+  if (!DB.issues.length) { toast('还没有记录'); return; }
+  var rows = [['日期', '时间', '事件', '备注']];
+  DB.issues.forEach(function (it) {
+    rows.push([it.date || '', it.time || '', it.title || '', it.note || '']);
+  });
+  var csv = '\uFEFF' + rows.map(function (r) {
+    return r.map(function (c) {
+      var s = String(c == null ? '' : c);
+      if (/[",\r\n]/.test(s)) s = '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    }).join(',');
+  }).join('\r\n');
+
+  var name = 'issues-' + todayStr().replace(/-/g, '') + '.csv';
+  var b = window.AndroidBridge;
+  if (b && b.saveAndOpen) {
+    var r2 = '';
+    try { r2 = String(b.saveAndOpen(name, csv, 'text/csv')); } catch (e) { r2 = 'err'; }
+    if (r2 === 'ok' || r2 === 'saved') { toast('导出好了，用 Excel 打开就行', 5000); return; }
+  }
+  var ok = downloadFile(name, csv, 'text/csv;charset=utf-8');
+  toast(ok ? '导出好了，用 Excel 打开就行' : '导出失败，换个浏览器试试', 5000);
 }
 
 /* =========================================================
@@ -1482,21 +1645,24 @@ function closeSheet() {
   $('#sheetWrap').classList.remove('show');
   UI.editing = null;
   UI.draft = null;
+  UI.issueDraft = null;
+  UI.issueEditing = false;
 }
 
 function syncFromDom() {
-  if (!UI.draft) return;
+  var fd = UI.draft || UI.issueDraft;
+  if (!fd) return;
   var body = $('#sheetBody');
   if (!body) return;
   $$('[data-f]', body).forEach(function (el) {
     var k = el.getAttribute('data-f');
-    if (el.type === 'number') UI.draft[k] = el.value === '' ? '' : Number(el.value);
-    else UI.draft[k] = el.value;
+    if (el.type === 'number') fd[k] = el.value === '' ? '' : Number(el.value);
+    else fd[k] = el.value;
   });
   $$('[data-stepid]', body).forEach(function (el) {
     if (!el.classList || !el.classList.contains('sin')) return;
     var sid = el.getAttribute('data-stepid');
-    (UI.draft.steps || []).forEach(function (s) { if (s.id === sid) s.text = el.value; });
+    (fd.steps || []).forEach(function (s) { if (s.id === sid) s.text = el.value; });
   });
 }
 
@@ -2051,6 +2217,24 @@ function onClick(e) {
       break;
     }
 
+    case 'checkUpdate': {
+      var ub = window.AndroidBridge;
+      if (!ub || !ub.checkUpdate) { toast('要装成 App 才有这个功能'); break; }
+      var ur = '';
+      try { ur = String(ub.checkUpdate()); } catch (e) { ur = 'err'; }
+      if (ur === 'ok') toast('有新版本，已经下好了。关掉 App 再打开就生效', 5000);
+      else if (ur === 'none') toast('已经是最新版啦', 4000);
+      else toast('检查失败，可能没网', 4000);
+      break;
+    }
+
+    /* --- 问题记录 --- */
+    case 'issueNew': openIssueEditor(null); break;
+    case 'issueEdit': openIssueEditor(id); break;
+    case 'issueSave': saveIssue(); break;
+    case 'issueDelete': deleteIssue(); break;
+    case 'issueExport': exportIssues(); break;
+
     /* --- 编辑弹窗内部 --- */
     case 'pickKind': {
       var v = el.getAttribute('data-v');
@@ -2124,17 +2308,18 @@ function onClick(e) {
 function onSheetInput(e) {
   var t = e.target;
   if (!t || !t.getAttribute) return;
-  if (!UI.draft) return;
+  var fd = UI.draft || UI.issueDraft;
+  if (!fd) return;
 
   if (t.getAttribute('data-f')) {
     var k = t.getAttribute('data-f');
-    if (t.type === 'number') UI.draft[k] = t.value === '' ? '' : Number(t.value);
-    else UI.draft[k] = t.value;
+    if (t.type === 'number') fd[k] = t.value === '' ? '' : Number(t.value);
+    else fd[k] = t.value;
     return;
   }
   if (t.getAttribute('data-stepid')) {
     var sid = t.getAttribute('data-stepid');
-    var steps = UI.draft.steps || [];
+    var steps = fd.steps || [];
     for (var i = 0; i < steps.length; i++) {
       if (steps[i].id === sid) { steps[i].text = t.value; break; }
     }
